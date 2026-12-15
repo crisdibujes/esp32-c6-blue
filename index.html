@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Panel ESP32-C6 BLE</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background-color: #f0f2f5;
+      display: flex;
+      justify-content: center;
+      padding: 20px;
+    }
+    .panel {
+      background: white;
+      padding: 25px;
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+      max-width: 400px;
+      width: 100%;
+      text-align: center;
+    }
+    .card {
+      background: #f8f9fa;
+      border: 1px solid #dee2e6;
+      border-radius: 8px;
+      padding: 15px;
+      margin: 12px 0;
+    }
+    .valor { font-size: 24px; font-weight: bold; color: #2b2d42; }
+    .abierto { color: #d90429; }
+    .cerrado { color: #2b9348; }
+    button {
+      padding: 12px 20px;
+      font-size: 16px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      margin: 5px;
+      font-weight: bold;
+    }
+    #btnConectar { background-color: #0077b6; color: white; width: 100%; }
+    #btnOn { background-color: #2b9348; color: white; }
+    #btnOff { background-color: #d90429; color: white; }
+    button:disabled { background-color: #adb5bd; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+
+<div class="panel">
+  <h2>Control ESP32-C6</h2>
+  <button id="btnConectar">Conectar Bluetooth</button>
+  <p id="estado" style="font-size: 14px; color: #555;">Estado: Desconectado</p>
+
+  <div class="card">
+    <div>Temperatura (DHT22)</div>
+    <div class="valor" id="tempVal">-- °C</div>
+  </div>
+
+  <div class="card">
+    <div>Humedad (DHT22)</div>
+    <div class="valor" id="humVal">-- %</div>
+  </div>
+
+  <div class="card">
+    <div>Sensor Magnético (Pin 23)</div>
+    <div class="valor" id="magVal">--</div>
+  </div>
+
+  <div class="card">
+    <div>Control Relé (Pin 18)</div>
+    <br>
+    <button id="btnOn" disabled>Encender Relé</button>
+    <button id="btnOff" disabled>Apagar Relé</button>
+  </div>
+</div>
+
+<script>
+  const serviceUUID      = '4fafc201-1fb5-459e-8fcc-c5c9c331914b';
+  const relayCharUUID    = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
+  const sensorsCharUUID  = '825eef3b-e30c-4a53-a4d2-123456789abc';
+
+  let relayCharacteristic;
+
+  document.getElementById('btnConectar').addEventListener('click', async () => {
+    try {
+      document.getElementById('estado').innerText = 'Buscando ESP32C6_Monitor...';
+
+      const device = await navigator.bluetooth.requestDevice({
+        filters: [{ name: 'ESP32C6_Monitor' }],
+        optionalServices: [serviceUUID]
+      });
+
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(serviceUUID);
+
+      // 1. Obtener característica del Relé
+      relayCharacteristic = await service.getCharacteristic(relayCharUUID);
+
+      // 2. Obtener característica de Sensores y activar notificaciones
+      const sensorsCharacteristic = await service.getCharacteristic(sensorsCharUUID);
+      await sensorsCharacteristic.startNotifications();
+      sensorsCharacteristic.addEventListener('characteristicvaluechanged', recibirDatosSensores);
+
+      document.getElementById('estado').innerText = 'Conectado a ' + device.name;
+      document.getElementById('btnOn').disabled = false;
+      document.getElementById('btnOff').disabled = false;
+
+      device.addEventListener('gattserverdisconnected', () => {
+        document.getElementById('estado').innerText = 'Desconectado';
+        document.getElementById('btnOn').disabled = true;
+        document.getElementById('btnOff').disabled = true;
+      });
+
+    } catch (error) {
+      document.getElementById('estado').innerText = 'Error: ' + error.message;
+    }
+  });
+
+  // Procesar la cadena "Temp,Hum,Magnetico" enviada por el ESP32-C6
+  function recibirDatosSensores(event) {
+    const decoder = new TextDecoder();
+    const dataString = decoder.decode(event.target.value);
+    const [temp, hum, mag] = dataString.split(',');
+
+    document.getElementById('tempVal').innerText = `${temp} °C`;
+    document.getElementById('humVal').innerText = `${hum} %`;
+
+    const magElement = document.getElementById('magVal');
+    if (mag === '0') {
+      magElement.innerText = 'CERRADO';
+      magElement.className = 'valor cerrado';
+    } else {
+      magElement.innerText = 'ABIERTO';
+      magElement.className = 'valor abierto';
+    }
+  }
+
+  // Enviar comando al relé
+  async function controlarRele(comando) {
+    if (!relayCharacteristic) return;
+    const encoder = new TextEncoder();
+    await relayCharacteristic.writeValue(encoder.encode(comando));
+  }
+
+  document.getElementById('btnOn').addEventListener('click', () => controlarRele('1'));
+  document.getElementById('btnOff').addEventListener('click', () => controlarRele('0'));
+</script>
+
+</body>
+</html>
